@@ -28,7 +28,9 @@ class Receiver(BaseHTTPRequestHandler):
         if self.command == "POST":
             headers = f'Content-Type: {self.headers["Content-Type"]}\r\n\r\n'
             message = BytesParser(policy=default).parsebytes(headers.encode() + body)
-            part, = message.iter_parts()
+            *fields, part = message.iter_parts()
+            server.forms.append([(f.get_param("name", header="content-disposition"), f.get_content())
+                                 for f in fields])
             name = part.get_filename()
             body = part.get_payload(decode=True)
             server.field = part.get_param("name", header="content-disposition")
@@ -94,13 +96,16 @@ class Tests(unittest.TestCase):
                     (1, "/upload", ["--field", "document", "--ca", str(cert)], 0),
                     (3, "/raw/{filename}", ["--raw", "--method", "PUT", "--insecure"], 0),
                     (2, "/fail", ["--ca", str(cert)], 6),
-                    (4, "/mtls", ["--ca", str(cert), "--p12", str(bundle)], 0),
+                    (4, "/mtls", ["--ca", str(cert), "--p12", str(bundle),
+                                   "--form", "tag=café au lait", "--form", "tag=a=b",
+                                   "--form", "note="], 0),
                 ]:
                     if route == "/mtls":
                         tls.load_verify_locations(cert)
                         tls.verify_mode = ssl.CERT_REQUIRED
                     server.active = server.peak = 0
                     server.files = {}
+                    server.forms = []
                     out = root / str(workers)
                     url = f"https://127.0.0.1{route}"
                     rc = upload_test.main([url, "--threads", str(workers), "--count", "6",
@@ -113,6 +118,9 @@ class Tests(unittest.TestCase):
                     with (run / "uploads.csv").open() as f:
                         self.assertEqual(len(list(csv.DictReader(f))), 6)
                     self.assertEqual(server.peak, workers)
+                    if route == "/mtls":
+                        self.assertEqual(server.forms, [[("tag", "café au lait"), ("tag", "a=b"),
+                                                         ("note", "")]] * 6)
                     if workers == 1:
                         self.assertEqual(server.field, "document")
                     self.assertEqual(len(set(server.files.values())), 6)

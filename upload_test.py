@@ -32,6 +32,16 @@ UNITS = {"": 1, "B": 1, "KB": 1000, "MB": 10**6, "GB": 10**9,
          "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3}
 
 
+FIELD_NAME = re.compile(r"[A-Za-z0-9_.\[\]-]+")
+
+
+def parse_form(value):
+    name, separator, text = value.partition("=")
+    if not separator or not FIELD_NAME.fullmatch(name):
+        raise argparse.ArgumentTypeError("Expected NAME=VALUE with a valid multipart field name")
+    return name, text
+
+
 def parse_size(value):
     match = re.fullmatch(r"(\d+)\s*([A-Z]*)", value.upper())
     if not match or match[2] not in UNITS or int(match[1]) == 0:
@@ -71,7 +81,12 @@ def upload(path, args, context):
         content_type = "text/plain; charset=utf-8"
         if not args.raw:
             boundary = uuid.uuid4().hex
-            head = (f'--{boundary}\r\nContent-Disposition: form-data; '
+            head = b"".join(
+                (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n'
+                 f'Content-Type: text/plain; charset=utf-8\r\n\r\n{value}\r\n').encode()
+                for name, value in args.form
+            )
+            head += (f'--{boundary}\r\nContent-Disposition: form-data; '
                     f'name="{args.field}"; filename="{path.name}"\r\n'
                     f'Content-Type: {content_type}\r\n\r\n').encode()
             tail = f"\r\n--{boundary}--\r\n".encode()
@@ -166,6 +181,8 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--field", default="file", help="Multipart field name")
     mode.add_argument("--raw", action="store_true", help="Send plain text request bodies")
+    parser.add_argument("--form", action="append", type=parse_form, default=[], metavar="NAME=VALUE",
+                        help="Extra multipart text field for every upload (repeatable)")
     parser.add_argument("--p12", type=Path, help="PKCS#12 client identity for mutual TLS")
     tls = parser.add_mutually_exclusive_group()
     tls.add_argument("--ca", help="PEM CA or self-signed server certificate")
@@ -186,7 +203,9 @@ def main(argv=None):
         parser.error("Count, threads and timeout must be positive and finite")
     if args.size < len(f"{args.count - 1:x}"):
         parser.error("Increase file size to fit the unique hexadecimal file index")
-    if not re.fullmatch(r"[A-Za-z0-9_.\[\]-]+", args.field):
+    if args.raw and args.form:
+        parser.error("--form requires multipart uploads and cannot be used with --raw")
+    if not FIELD_NAME.fullmatch(args.field):
         parser.error("Invalid multipart field name")
     context = ssl.create_default_context(cafile=args.ca)
     if args.p12:

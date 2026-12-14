@@ -17,7 +17,16 @@ python3 upload_test.py https://localhost:8443/upload --ca server.crt --count 10 
 ```
 
 Each request posts one multipart file under the field "file". Change the name
-with --field document. For a raw text PUT with a unique path per file, use
+with --field document. Repeat --form NAME=VALUE to send additional UTF-8
+text fields with every file. Quote values containing spaces. Repeated names,
+empty values and embedded equals signs are supported.
+
+```sh
+python3 upload_test.py https://localhost:8443/upload --ca server.crt --count 10 --size 1MiB \
+  --form 'directory=load tests' --form 'overwrite=true'
+```
+
+The --raw option cannot be combined with --form. For a raw text PUT with a unique path per file, use
 
 ```sh
 python3 upload_test.py 'https://localhost:8443/files/{filename}' --method PUT --raw --ca server.crt --count 10 --size 1MiB --threads 4
