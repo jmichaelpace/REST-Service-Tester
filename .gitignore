@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+runs/
+.DS_Store
+.env
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
