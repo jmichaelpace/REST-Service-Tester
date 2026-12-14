@@ -24,7 +24,21 @@ python3 upload_test.py 'https://localhost:8443/files/{filename}' --method PUT --
 ```
 
 Only localhost, 127.0.0.1 and [::1] are accepted. Redirects are never followed.
-The client assumes no authentication. Run python3 upload_test.py --help for options.
+## Mutual TLS with a .p12 client certificate
+
+Install OpenSSL on PATH for this option. Supply a PKCS#12 file containing
+your client certificate and matching private key. Keep --ca for the server's
+PEM trust certificate. Omit --ca if your system already trusts the server.
+
+```sh
+python3 upload_test.py https://localhost:8443/upload --p12 ./certs/client.p12 --ca ./certs/server.crt --count 1 --size 1KiB
+```
+
+Enter the bundle password once at the hidden prompt, or press Enter for an
+empty password. An encrypted temporary key is removed before generation.
+All workers share the loaded client identity.
+
+ Run python3 upload_test.py --help for options.
 
 ## Workload and reports
 

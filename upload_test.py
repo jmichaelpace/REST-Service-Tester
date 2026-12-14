@@ -1,5 +1,9 @@
 """Generate exact-size UTF-8 files and benchmark a loopback HTTPS upload API."""
 import argparse
+import getpass
+import os
+import secrets
+import subprocess
 import csv
 import http.client
 import json
@@ -129,6 +133,28 @@ def report(directory, args, rows, generation, elapsed):
     return int(passed < len(rows))
 
 
+def load_client_identity(context, bundle):
+    if not bundle.is_file():
+        raise ValueError(f"Client certificate file not found: {bundle}")
+    password = getpass.getpass("Client .p12 password (Enter if empty): ")
+    # Encrypt the temporary PEM key with a separate per-run password.
+    temporary_password = secrets.token_hex(32)
+    with tempfile.TemporaryDirectory() as folder:
+        pem = Path(folder) / "identity.pem"
+        result = subprocess.run(
+            ["openssl", "pkcs12", "-in", str(bundle), "-out", str(pem),
+             "-passin", "stdin", "-passout", "env:UPLOAD_PEM_SECRET"],
+            input=(password + "\n").encode(), capture_output=True,
+            env={**os.environ, "UPLOAD_PEM_SECRET": temporary_password},
+        )
+        if result.returncode:
+            raise ValueError("OpenSSL could not read the .p12. Check the password and bundle format.")
+        try:
+            context.load_cert_chain(pem, password=temporary_password)
+        except ssl.SSLError as exc:
+            raise ValueError("Expected a client certificate and matching private key in the .p12") from exc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", type=urlsplit, help="Local HTTPS URL, optional {filename} in path")
@@ -140,6 +166,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--field", default="file", help="Multipart field name")
     mode.add_argument("--raw", action="store_true", help="Send plain text request bodies")
+    parser.add_argument("--p12", type=Path, help="PKCS#12 client identity for mutual TLS")
     tls = parser.add_mutually_exclusive_group()
     tls.add_argument("--ca", help="PEM CA or self-signed server certificate")
     tls.add_argument("--insecure", action="store_true", help="Disable server verification for local testing")
@@ -162,6 +189,13 @@ def main(argv=None):
     if not re.fullmatch(r"[A-Za-z0-9_.\[\]-]+", args.field):
         parser.error("Invalid multipart field name")
     context = ssl.create_default_context(cafile=args.ca)
+    if args.p12:
+        try:
+            load_client_identity(context, args.p12)
+        except EOFError:
+            parser.error("No password input available for --p12")
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     if args.insecure:
         print("Warning: TLS certificate verification disabled", file=sys.stderr)
         context.check_hostname = False

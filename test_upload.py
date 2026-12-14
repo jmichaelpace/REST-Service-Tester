@@ -68,6 +68,12 @@ class Tests(unittest.TestCase):
                             "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(cert, key)
+            bundle = root / "client.p12"
+            subprocess.run(["openssl", "pkcs12", "-export", "-in", str(cert),
+                            "-inkey", str(key), "-out", str(bundle), "-passout", "stdin"],
+                           input=b"test-password\n", check=True, capture_output=True)
+            with patch("getpass.getpass", return_value="wrong"), self.assertRaises(ValueError):
+                upload_test.load_client_identity(ssl.create_default_context(), bundle)
             server = SimpleNamespace(lock=threading.Lock())
 
             def receive(sock):
@@ -81,12 +87,18 @@ class Tests(unittest.TestCase):
                 return client
 
             # Exercise real HTTPS without binding a listening port.
-            with patch("socket.create_connection", connect), patch.object(socket.socket, "setsockopt"):
+            with (patch("socket.create_connection", connect),
+                  patch.object(socket.socket, "setsockopt"),
+                  patch("getpass.getpass", return_value="test-password")):
                 for workers, route, options, failures in [
                     (1, "/upload", ["--field", "document", "--ca", str(cert)], 0),
                     (3, "/raw/{filename}", ["--raw", "--method", "PUT", "--insecure"], 0),
                     (2, "/fail", ["--ca", str(cert)], 6),
+                    (4, "/mtls", ["--ca", str(cert), "--p12", str(bundle)], 0),
                 ]:
+                    if route == "/mtls":
+                        tls.load_verify_locations(cert)
+                        tls.verify_mode = ssl.CERT_REQUIRED
                     server.active = server.peak = 0
                     server.files = {}
                     out = root / str(workers)
